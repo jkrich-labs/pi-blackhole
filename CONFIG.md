@@ -21,9 +21,7 @@ The config file must contain **valid JSON**. A trailing comma, partial write, or
   // ── Compaction ──
   "compaction": "auto",           // "auto" | "manual" | "off"
   "compactionEngine": "blackhole", // "blackhole" | "pi-default"
-  "tailBehavior": "minimal",   // "pi-default" | "minimal"
-  "midRunCompaction": "off",   // "resume" | "pause" | "off" (default: off — unsafe with subagent workflows)
-  "compactAfterTokens": 81000,    // Token threshold for auto-compaction
+  "tailBehavior": "minimal",      // explicit /blackhole only
 
   // ── Observational Memory ──
   "memory": true,                 // Enable OM workers + content injection
@@ -58,133 +56,57 @@ The config file must contain **valid JSON**. A trailing comma, partial write, or
 
 ## Compaction Section
 
+Blackhole does not call `ctx.compact()` or register threshold triggers. Pi owns compaction timing, lifecycle, and cut preparation. When enabled, Blackhole replaces only the summary generated for Pi's prepared cut.
+
 ### `compaction`
 
-Controls when compaction triggers. Replaces the old `noAutoCompact` and partially replaces `passive`.
+| Value | Pi native compaction and `/compact` | `/blackhole` |
+|-------|-------------------------------------|--------------|
+| `"auto"` | Blackhole summary + optional OM injection | Blackhole explicit cut |
+| `"manual"` | Pi default summary | Blackhole explicit cut |
+| `"off"` | Pi default summary | Blackhole explicit cut |
 
-| Value | Auto-trigger | `/compact` (Pi built-in) | `/blackhole` |
-|-------|:---:|:---:|:---:|
-| `"auto"` | blackhole fires at `compactAfterTokens` threshold ✓ | blackhole handles | blackhole handles |
-| `"manual"` | skipped | Pi handles ✓ | blackhole handles |
-| `"off"` | skipped (Pi handles) | Pi handles ✓ | blackhole handles |
-
-**Examples:**
-
-```jsonc
-// Auto-compact (default)
-{ "compaction": "auto" }
-
-// Manual only — /compact falls through to Pi, /blackhole uses blackhole pipeline
-{ "compaction": "manual" }
-
-// Blackhole skips auto + /compact (Pi handles both), /blackhole still works
-{ "compaction": "off" }
-```
+`"manual"` also keeps observational-memory output pending until an explicit `/blackhole` flush. `"off"` leaves Pi fully responsible for native compaction.
 
 ### `compactionEngine`
 
-Controls which engine generates compaction summaries. Only meaningful when `compaction: "auto"` — for `"manual"`/`"off"` the engine is irrelevant because blackhole's hook lets Pi handle everything except `/blackhole`.
+Only meaningful when `compaction: "auto"`. `"blackhole"` generates the structured summary and injects OM content; `"pi-default"` leaves Pi's summary untouched. Explicit `/blackhole` always uses Blackhole.
 
-Replaces the old `overrideDefaultCompaction`.
+### Native cut behavior
 
-| Value | Behavior |
-|-------|----------|
-| `"blackhole"` | Blackhole's `compile()` generates a structured summary and injects OM content (default). |
-| `"pi-default"` | Pi handles ALL compaction (timing + execution). Blackhole's trigger skips entirely. Blackhole only activates for `/blackhole` command. |
-
-**Interaction matrix:**
-
-| `compaction` | `compactionEngine` | Auto-trigger | `/compact` | `/blackhole` |
-|:---:|:---:|---|---|---|
-| auto | blackhole | blackhole fires at `compactAfterTokens` ✓ | blackhole handles | blackhole handles |
-| auto | pi-default | trigger skips (Pi decides when) | Pi handles | blackhole handles |
-| manual | (any) | skipped | Pi handles ✓ | blackhole handles |
-| off | (any) | skipped | Pi handles ✓ | blackhole handles |
+For non-`/blackhole` compaction, Blackhole consumes Pi's `messagesToSummarize`, `turnPrefixMessages`, `previousSummary`, and returns Pi's `firstKeptEntryId` unchanged. This preserves native split-turn and context-window decisions.
 
 ### `tailBehavior`
 
-Controls how much of the recent transcript stays *visible* after compaction. Only applies when `compactionEngine: "blackhole"`.
+Controls the cut only for explicit `/blackhole`:
 
-| Value | Behavior |
-|-------|----------|
-| `"pi-default"` | Use Pi's `firstKeptEntryId` — respects Pi's `keepRecentTokens` (~20k tokens kept). Messages before Pi's cut are compiled into the summary and removed from view. |
-| `"minimal"` | Keep only the last user message. Everything before gets compiled and removed. Same as the original pi-vcc behavior (default for both auto-triggered and manual `/blackhole`). |
+| Value | Explicit `/blackhole` behavior |
+|-------|--------------------------------|
+| `"minimal"` | Keep only the last user turn (default) |
+| `"pi-default"` | Use Pi's prepared visible-tail boundary when available |
 
-**Visual comparison:**
+### Retired settings
 
-```
-pi-default (Pi's cut at m3):
-  Branch:  [m1] [m2] [m3] [m4] [m5] [m6]
-            ──compiled──  ─────visible─────
-                          (Pi's keepRecentTokens)
+`midRunCompaction` and `compactAfterTokens` are deprecated and ignored. They may remain in existing JSON files, but are no longer shown in `/blackhole configure` and do not preserve the old trigger behavior. Blackhole never injects `blackhole-resume` messages.
 
-minimal (last user at m5):
-  Branch:  [m1] [m2] [m3] [m4] [m5] [m6]
-            ─────compiled──────  ─visible─
-                                 (last user only)
-```
-
-**Effective behavior (how the hook resolves it):**
-
-| Invocation | `tailBehavior` config | Effective |
-|------------|:--------------------:|:---------:|
-| Manual `/blackhole` | not set | `"minimal"` (aggressive) |
-| Manual `/blackhole` | `"pi-default"` | `"pi-default"` |
-| Auto-triggered | not set | `"minimal"` (aggressive) |
-| Auto-triggered | `"minimal"` | `"minimal"` |
-
-**Examples:**
+Configure automatic timing in Pi's global `~/.pi/agent/settings.json` or project `.pi/settings.json`:
 
 ```jsonc
-// Always use aggressive cut (both auto and manual — default)
-{ "tailBehavior": "minimal" }
-
-// Use Pi's gentler cut for both auto and manual
-{ "tailBehavior": "pi-default" }
+{
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 19000
+  }
+}
 ```
 
-### `midRunCompaction`
-
-Controls the **mid-run** auto-compaction trigger. Pi's `agent_end` event only fires when a run exits — during long tool loops (agent calling tools turn after turn) the threshold would otherwise never be evaluated, and accumulated tokens could blow far past `compactAfterTokens` before compaction had any chance to run. This trigger evaluates the threshold at every `turn_end` (after each assistant message + tool executions) while the agent is still working.
-
-Only applies when `compaction: "auto"` and `compactionEngine: "blackhole"`.
-
-| Value | Behavior |
-|-------|----------|
-| `"resume"` | Compact at threshold mid-run, then inject a resume message (`triggerTurn`) so the agent continues the task with the compacted context (explicit opt-in — unsafe with subagent/background-work extensions) |
-| `"pause"` | Compact at threshold mid-run, but stop — the user continues manually |
-| `"off"` | No mid-run evaluation; threshold is only checked when the agent finishes a run (default — safe with subagent/background-work extensions) |
-
-**Why compaction interrupts the run:** Pi's `compact()` aborts the in-flight agent operation by design. `turn_end` is a clean boundary — all tool results of the turn are already persisted, so at most one just-started LLM call is wasted. With `"resume"`, the agent picks the task back up immediately; the compaction summary plus the kept tail (see `tailBehavior`) carry the task state across.
-
-**Re-trigger safety:** after a compaction, accumulated tokens are counted from the fresh compaction entry, so the threshold naturally resets — no compact/resume loops.
-
-```jsonc
-// Compact mid-run and keep working (explicit opt-in; unsafe with subagent workflows)
-{ "midRunCompaction": "resume" }
-
-// Compact mid-run but hand control back to the user
-{ "midRunCompaction": "pause" }
-
-// Safe default: only evaluate when the run ends
-{ "midRunCompaction": "off" }
-```
-
-### `compactAfterTokens`
-
-Token threshold for auto-compaction. When `compaction: "auto"` and accumulated tokens since the last compaction exceed this threshold, compaction triggers automatically — both mid-run (see `midRunCompaction`) and when the agent finishes a run. If the engine is `pi-default`, blackhole's trigger returns early before checking tokens.
-
-| Type | Default |
-|------|---------|
-| number | 81000 |
-
-**The interaction with Pi's threshold:** Pi has its own `keepRecentTokens` default (~20k tokens). Blackhole's threshold is independent — it's the trigger point, not the keep point. When blackhole's trigger fires, `tailBehavior` determines how much is actually kept visible.
+Pi compacts when context exceeds `contextWindow - reserveTokens`. For one model, convert an old absolute threshold with `reserveTokens = model contextWindow - old compactAfterTokens` (for example, 100,000 − 81,000 = 19,000). A single reserve value produces different absolute thresholds for models with different context windows. Pi's native lifecycle now performs the cooperative mid-run check; there is no Blackhole `midRunCompaction` replacement.
 
 ## Observational Memory Section
 
 ### `memory`
 
-Controls whether observational memory workers run and whether OM content is injected into compaction summaries. **Notably, `memory: false` no longer blocks auto-compaction** — compaction and memory are truly orthogonal.
+Controls whether observational memory workers run and whether OM content is injected into Blackhole-generated summaries. Compaction timing remains Pi-managed regardless of this setting.
 
 | Value | Behavior |
 |-------|----------|
@@ -411,7 +333,6 @@ Positive-integer fields (invalid values fall back):
 
 | Variable | Overrides |
 |----------|-----------|
-| `PI_BLACKHOLE_COMPACT_AFTER_TOKENS` | `compactAfterTokens` |
 | `PI_BLACKHOLE_OBSERVE_AFTER_TOKENS` | `observeAfterTokens` |
 | `PI_BLACKHOLE_REFLECT_AFTER_TOKENS` | `reflectAfterTokens` |
 | `PI_BLACKHOLE_OBSERVATIONS_POOL_MAX_TOKENS` | `observationsPoolMaxTokens` |
@@ -434,11 +355,11 @@ Float field (must be in `(0, 1]`):
 | Variable | Purpose |
 |----------|---------|
 | `PI_CODING_AGENT_DIR` | Overrides the pi agent data directory (config lives at `<dir>/pi-blackhole/pi-blackhole-config.json`) |
-| `PI_VCC_COMPACT_INSTRUCTION` | Internal sentinel for the pi-default compaction engine — not a user override |
+| `PI_VCC_COMPACT_INSTRUCTION` | Internal sentinel for explicit `/blackhole` compaction — not a user override |
 
 ## Complete Examples
 
-### Minimal auto-compact (new config, all defaults)
+### Blackhole native summaries (all defaults)
 
 ```json
 {
@@ -449,7 +370,7 @@ Float field (must be in `(0, 1]`):
 }
 ```
 
-### Manual compaction, no OM, aggressive tail
+### Manual OM mode, no OM workers, aggressive explicit tail
 
 ```json
 {
@@ -460,7 +381,7 @@ Float field (must be in `(0, 1]`):
 }
 ```
 
-### Pi's engine, no blackhole involvement
+### Pi's native summary engine
 
 ```json
 {

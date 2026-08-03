@@ -72,9 +72,9 @@ export interface UnifiedConfig {
   // ── New config surface — compaction, engine, tail behavior ──
 
   /** Unified compaction control: "auto" | "manual" | "off".
-   *  "auto"   — auto-trigger on compactAfterTokens threshold
-   *  "manual"  — only via /blackhole command
-   *  "off"    — never compact (disables auto + blocks /blackhole) */
+   *  "auto"   — use Blackhole for Pi-triggered/native compaction
+   *  "manual" — only use Blackhole via /blackhole command
+   *  "off"    — let Pi handle native compaction; /blackhole remains explicit */
   compaction: "auto" | "manual" | "off";
 
   /** Which engine handles compaction.
@@ -82,13 +82,8 @@ export interface UnifiedConfig {
    *  "pi-default" — Pi's built-in summarization */
   compactionEngine: "blackhole" | "pi-default";
 
-  /** Mid-run auto-compaction (turn_end trigger, fires while the agent is still
-   *  executing tool loops — agent_end alone never fires during long runs).
-   *  "resume" — compact at threshold and inject a resume message so the agent
-   *             continues the task (default)
-   *  "pause"  — compact at threshold but stop; user continues manually
-   *  "off"    — only evaluate the threshold when the agent finishes a run */
-  midRunCompaction: "resume" | "pause" | "off";
+  /** @deprecated Ignored. Pi now owns compaction timing and lifecycle. */
+  midRunCompaction?: "resume" | "pause" | "off";
 
   /** How much recent transcript to keep visible after compaction.
    *  "pi-default" — use Pi's firstKeptEntryId (respects Pi's keepRecentTokens)
@@ -100,8 +95,8 @@ export interface UnifiedConfig {
   observeAfterTokens: number;
   /** Token threshold for reflector and dropper. */
   reflectAfterTokens: number;
-  /** Token threshold for proactive auto-compaction. */
-  compactAfterTokens: number;
+  /** @deprecated Ignored. Configure compaction thresholds in Pi settings. */
+  compactAfterTokens?: number;
   /** Observation pool token pressure for full fold. */
   observationsPoolMaxTokens: number;
   /** Treat every compaction as a full-fold boundary so early reflections/drops
@@ -180,11 +175,9 @@ export const DEFAULTS: UnifiedConfig = {
   compaction: "auto",
   compactionEngine: "blackhole",
   tailBehavior: "minimal",
-  midRunCompaction: "off",
 
   observeAfterTokens: 15_000,
   reflectAfterTokens: 25_000,
-  compactAfterTokens: 81_000,
   observationsPoolMaxTokens: 20_000,
   fullFoldAlways: true,
   observationsPoolTargetTokens: 10_000,
@@ -215,7 +208,6 @@ const THINKING_LEVELS: readonly string[] = [
 const COMPACTION_VALUES = ["auto", "manual", "off"] as const;
 const COMPACTION_ENGINE_VALUES = ["blackhole", "pi-default"] as const;
 const TAIL_BEHAVIOR_VALUES = ["pi-default", "minimal"] as const;
-const MID_RUN_COMPACTION_VALUES = ["resume", "pause", "off"] as const;
 
 function isCompaction(v: unknown): v is "auto" | "manual" | "off" {
   return (
@@ -235,13 +227,6 @@ function isTailBehavior(v: unknown): v is "pi-default" | "minimal" {
     (TAIL_BEHAVIOR_VALUES as readonly string[]).includes(v)
   );
 }
-function isMidRunCompaction(v: unknown): v is "resume" | "pause" | "off" {
-  return (
-    typeof v === "string" &&
-    (MID_RUN_COMPACTION_VALUES as readonly string[]).includes(v)
-  );
-}
-
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
@@ -293,8 +278,6 @@ function parseConfig(raw: Record<string, unknown>): Partial<UnifiedConfig> {
   if (isCompactionEngine(raw.compactionEngine))
     c.compactionEngine = raw.compactionEngine;
   if (isTailBehavior(raw.tailBehavior)) c.tailBehavior = raw.tailBehavior;
-  if (isMidRunCompaction(raw.midRunCompaction))
-    c.midRunCompaction = raw.midRunCompaction;
 
   // Booleans — pi-vcc
   if (typeof raw.overrideDefaultCompaction === "boolean")
@@ -316,7 +299,6 @@ function parseConfig(raw: Record<string, unknown>): Partial<UnifiedConfig> {
   const numKeys = [
     "observeAfterTokens",
     "reflectAfterTokens",
-    "compactAfterTokens",
     "observationsPoolMaxTokens",
     "observationsPoolTargetTokens",
     "reflectorInputMaxTokens",

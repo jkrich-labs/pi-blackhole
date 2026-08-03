@@ -388,7 +388,6 @@ describe("Consolidation trigger — guards with new config keys", () => {
         memory: true,
         observeAfterTokens: 1, // always due
         reflectAfterTokens: 999999, // never due
-        compactAfterTokens: 1000,
         passive: false,
         noAutoCompact: false,
         debugLog: true,

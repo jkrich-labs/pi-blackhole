@@ -86,16 +86,7 @@ export class Runtime {
    * Cleared between stages at the pipeline level.
    */
   failedInCycle: Set<string> = new Set();
-  compactInFlight = false;
   compactHookInFlight = false;
-  /** AbortController for the pending auto-compaction wait loop, or null if none.
-   * Set when handleAgentEnd schedules a wait; cleared on abort, success, or terminal bail.
-   * agent_start handlers read this to abort the pending wait when a new turn starts. */
-  autoCompactionController: AbortController | null = null;
-  /** Mid-run (turn_end) compaction is suspended after a failed/cancelled attempt
-   * at the current pressure level. Cleared when accumulated tokens drop below
-   * the threshold again (i.e. a compaction ran). Prevents abort/cancel thrash. */
-  midRunCompactionSuspended = false;
   resolveFailureNotified = false;
   lastObserverError: string | undefined;
   lastReflectorError: string | undefined;
@@ -104,7 +95,7 @@ export class Runtime {
   lastConsolidationErrorAt: number | undefined;
   /** Stats from the most recent compaction run (session-scoped via handler closure). */
   compactionStats: CompactionStats | null = null;
-  /** Whether the most recent compaction was triggered by /blackhole (vs auto-compact). */
+  /** Whether the most recent compaction was triggered by explicit /blackhole. */
   compactWasPiVcc = false;
   /** In‑memory pipeline cursors — authoritative copy for gating decisions. */
   cursors: PipelineCursors = {};

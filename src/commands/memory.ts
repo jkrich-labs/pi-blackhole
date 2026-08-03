@@ -183,11 +183,7 @@ export function registerMemoryCommand(
 
       const passiveLines =
         runtime.config.passive === true
-          ? [
-              "── Mode ──",
-              "Passive: automatic memory workers and auto-compaction disabled",
-              "",
-            ]
+          ? ["── Mode ──", "Passive: automatic memory workers disabled", ""]
           : [];
 
       const lines = [
@@ -201,10 +197,8 @@ export function registerMemoryCommand(
         `Observer:       ~${obsProgress.toLocaleString()} tokens (triggers at ${runtime.config.observeAfterTokens.toLocaleString()})`,
         `Reflector:      ~${reflectionProgress.toLocaleString()} tokens (triggers at ${runtime.config.reflectAfterTokens.toLocaleString()})`,
         `Dropper:        pool ${pct(visibleObservationTokens, runtime.config.observationsPoolMaxTokens)}% — prunes at ≥${Math.round(runtime.config.dropperPoolFullnessThreshold * 100)}% pool (${dropProgress.toLocaleString()}/${runtime.config.reflectAfterTokens.toLocaleString()} new tokens)`,
-        `Compaction:     ~${compactionProgress.toLocaleString()} tokens` +
-          (isManualMode(runtime.config)
-            ? " [manual]"
-            : ` (triggers at ${runtime.config.compactAfterTokens.toLocaleString()})`),
+        `Compaction:     ~${compactionProgress.toLocaleString()} tokens (timing managed by Pi)` +
+          (isManualMode(runtime.config) ? " [manual]" : ""),
         `Obs pool:       ~${visibleObservationTokens.toLocaleString()} / ${runtime.config.observationsPoolMaxTokens.toLocaleString()} tokens (${pct(visibleObservationTokens, runtime.config.observationsPoolMaxTokens)}%)`,
         `Reflect pool:   ~${visibleReflectionTokens.toLocaleString()} tokens`,
       ];
@@ -235,11 +229,7 @@ export function registerMemoryCommand(
         }
       }
 
-      if (
-        runtime.consolidationInFlight ||
-        runtime.compactInFlight ||
-        runtime.compactHookInFlight
-      ) {
+      if (runtime.consolidationInFlight || runtime.compactHookInFlight) {
         lines.push("", "── In flight ──");
         if (runtime.consolidationInFlight) {
           const phase = runtime.consolidationPhase
@@ -247,7 +237,6 @@ export function registerMemoryCommand(
             : "";
           lines.push(`Consolidation: running${phase}`);
         }
-        if (runtime.compactInFlight) lines.push("Auto-compaction: running");
         if (runtime.compactHookInFlight) lines.push("Compaction hook: running");
       }
 

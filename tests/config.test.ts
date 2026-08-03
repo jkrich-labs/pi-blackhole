@@ -54,7 +54,7 @@ describe("Config defaults", () => {
     expect(config.debug).toBe(false);
     expect(config.observeAfterTokens).toBe(15_000);
     expect(config.reflectAfterTokens).toBe(25_000);
-    expect(config.compactAfterTokens).toBe(81_000);
+    expect(config.compactAfterTokens).toBeUndefined();
     expect(config.observationsPoolMaxTokens).toBe(20_000);
     expect(config.agentMaxTurns).toBe(16);
     expect(config.memory).toBe(true);
@@ -381,18 +381,17 @@ describe("Env overrides", () => {
 describe("Declarative env overrides apply at runtime", () => {
   afterEach(() => {
     // Clean up every env var this block may set.
-    delete process.env.PI_BLACKHOLE_COMPACT_AFTER_TOKENS;
     delete process.env.PI_BLACKHOLE_DEBUG;
     delete process.env.PI_BLACKHOLE_DROPPER_PRESSURE_THRESHOLD;
     delete process.env.PI_BLACKHOLE_OBSERVE_AFTER_TOKENS;
   });
 
   it("int override wins over the file value (runtime path)", async () => {
-    process.env.PI_BLACKHOLE_COMPACT_AFTER_TOKENS = "200000";
+    process.env.PI_BLACKHOLE_OBSERVE_AFTER_TOKENS = "20000";
     const { loadUnifiedConfig } = await import("../src/core/unified-config.js");
-    writeConfig({ compactAfterTokens: 185_000 });
+    writeConfig({ observeAfterTokens: 18_500 });
     const config = loadUnifiedConfig(testDir);
-    expect(config.compactAfterTokens).toBe(200_000);
+    expect(config.observeAfterTokens).toBe(20_000);
   });
 
   it("boolean override applies", async () => {
@@ -404,11 +403,11 @@ describe("Declarative env overrides apply at runtime", () => {
   });
 
   it("invalid int falls back to the configured value", async () => {
-    process.env.PI_BLACKHOLE_COMPACT_AFTER_TOKENS = "not-a-number";
+    process.env.PI_BLACKHOLE_OBSERVE_AFTER_TOKENS = "not-a-number";
     const { loadUnifiedConfig } = await import("../src/core/unified-config.js");
-    writeConfig({ compactAfterTokens: 185_000 });
+    writeConfig({ observeAfterTokens: 18_500 });
     const config = loadUnifiedConfig(testDir);
-    expect(config.compactAfterTokens).toBe(185_000);
+    expect(config.observeAfterTokens).toBe(18_500);
   });
 
   it("float override (dropperPressureThreshold) applies", async () => {
@@ -434,12 +433,10 @@ describe("Integer fields are validated as positive integers", () => {
     writeConfig({
       observeAfterTokens: -100,
       reflectAfterTokens: 0,
-      compactAfterTokens: 81_000,
     });
     const config = loadUnifiedConfig(testDir);
     expect(config.observeAfterTokens).toBe(15_000); // blackhole default (upstream is 10_000)
     expect(config.reflectAfterTokens).toBe(25_000); // blackhole default (upstream is 20_000)
-    expect(config.compactAfterTokens).toBe(81_000); // from config
   });
 });
 

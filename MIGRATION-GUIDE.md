@@ -1,6 +1,6 @@
 # Migration Guide — Old Config to New Config
 
-This document explains how to migrate from the legacy pi-vcc config keys to the new unified config surface. Migration is **automatic** — old config files continue to work without changes. This document covers what changed and how to update existing configs explicitly.
+This document explains how to migrate from the legacy pi-vcc config keys to the new unified config surface. Legacy mode keys are migrated in memory, but the retired `compactAfterTokens` and `midRunCompaction` trigger settings are ignored and require an explicit Pi settings update.
 
 ## What Changed
 
@@ -15,18 +15,9 @@ This document explains how to migrate from the legacy pi-vcc config keys to the 
 
 ### Semantic Changes
 
-**`memory: false` no longer blocks auto-compaction.** In the old config, `memory: false` was a double gate: it disabled OM workers AND blocked auto-compaction entirely. In the new config, these are independent:
+**Pi now owns compaction timing.** Blackhole no longer registers token-threshold, `turn_end`, or `agent_end` compaction triggers. `memory` controls only OM workers and injection; `compaction` controls whether Blackhole customizes Pi's native summary. Explicit `/blackhole` remains available in every mode.
 
-```
-Old: memory:false → no OM workers + no auto-compaction
-New: memory:false → no OM workers only (compaction still runs)
-New: compaction:"manual" → no auto-compaction (memory independent)
-New: compaction:"off" → blackhole skips auto, but explicit /blackhole still uses blackhole pipeline
-```
-
-If you had `memory: false` and depended on it blocking auto-compaction, you should set `compaction: "manual"` in the new config.
-
-**Tail behavior changed for `overrideDefaultCompaction: true` users.** In the old config, enabling blackhole's compaction (`overrideDefaultCompaction: true`) gave you the aggressive pi-vcc cut (last user message only). In the new config, the default tail behavior for auto-triggered compaction is `"pi-default"` (Pi's gentler ~20k tokens). Migration preserves the aggressive cut for existing users — see the migration table below.
+**Tail behavior now applies only to explicit `/blackhole`.** Native compaction always preserves Pi's prepared cut, including split-turn prefixes. Existing `tailBehavior` values continue to control the explicit command.
 
 ## Migration Mapping
 
@@ -34,7 +25,7 @@ If you had `memory: false` and depended on it blocking auto-compaction, you shou
 
 Migration runs **in memory at config load time**. The on-disk file is never mutated. This means:
 
-- Old config files continue to work unchanged
+- Legacy mode keys continue to work after in-memory migration; retired trigger keys do not
 - Migration is idempotent (old keys are removed from the parsed object, so it only runs once)
 - NixOS / read-only config files are unaffected
 
@@ -49,6 +40,27 @@ Migration runs **in memory at config load time**. The on-disk file is never muta
 | `{ "memory": false }` | `memory: false` only | Compaction NOT blocked — add `compaction: "manual"` if needed |
 | `{ "overrideDefaultCompaction": true, "noAutoCompact": true }` | `compactionEngine: "blackhole"`, `compaction: "manual"`, `tailBehavior: "minimal"` | Combined migration |
 | `{ "overrideDefaultCompaction": true, "passive": true }` | `compactionEngine: "blackhole"`, `compaction: "off"`, `memory: false` | Passive wins for compaction |
+
+### Migrating retired trigger settings
+
+Blackhole does **not** migrate `compactAfterTokens` or `midRunCompaction`; both keys are ignored. Automatic timing now comes from Pi's `compaction` settings. Set them globally in `~/.pi/agent/settings.json` or per project in `.pi/settings.json`:
+
+```jsonc
+{
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 19000
+  }
+}
+```
+
+Pi starts compaction when the next context exceeds `contextWindow - reserveTokens`. To reproduce an old absolute threshold for one model, use:
+
+```text
+reserveTokens = model contextWindow - old compactAfterTokens
+```
+
+For example, an old `compactAfterTokens: 81000` threshold on a 100,000-token model becomes `reserveTokens: 19000`. One reserve value applies across models, so an absolute old threshold cannot stay identical when you switch among models with different context windows. `midRunCompaction` has no Blackhole replacement: the cooperative mid-run check is now part of Pi's native compaction lifecycle.
 
 ### When migration does NOT happen
 
@@ -70,7 +82,7 @@ If new keys are present in the config file, no migration runs. New keys take pri
 cat ~/.pi/agent/pi-blackhole/pi-blackhole-config.json
 ```
 
-If you have old keys like `overrideDefaultCompaction`, `noAutoCompact`, or `passive`, migration will handle them automatically. You don't need to change anything.
+If you have `overrideDefaultCompaction`, `noAutoCompact`, or `passive`, Blackhole migrates those mode keys automatically. If you have `compactAfterTokens` or `midRunCompaction`, update Pi's settings using the formula above; those trigger keys are ignored.
 
 ### Step 2: Optional — Update to new keys
 
@@ -82,27 +94,25 @@ To explicitly adopt the new config, replace old keys with new ones using the map
   "overrideDefaultCompaction": true,
   "noAutoCompact": false,
   "passive": false,
-  "memory": true,
-  "compactAfterTokens": 95000
+  "memory": true
 }
 ```
 
-**After (new config) — same behavior:**
+**After (new config) — equivalent Blackhole mode and explicit-command cut:**
 ```json
 {
   "compaction": "auto",
   "compactionEngine": "blackhole",
   "tailBehavior": "minimal",
-  "memory": true,
-  "compactAfterTokens": 95000
+  "memory": true
 }
 ```
 
-Note `tailBehavior: "minimal"` — this preserves the aggressive cut you had before.
+Note `tailBehavior: "minimal"` preserves the old aggressive cut only for explicit `/blackhole`. Native threshold/overflow compaction always keeps Pi's prepared tail.
 
-### Step 3: Optional — Switch to Pi's gentler cut
+### Step 3: Optional — Use Pi's gentler cut for explicit `/blackhole`
 
-If you prefer Pi's default behavior (keep ~20k tokens visible), change `tailBehavior`:
+If you want `/blackhole` to keep Pi's prepared visible-tail boundary when one is available, change `tailBehavior`:
 
 ```json
 {
@@ -131,26 +141,25 @@ Or check the status overlay:
 
 ### "I had `overrideDefaultCompaction: true` and want the same behavior"
 
-Migration handles this: `compactionEngine: "blackhole"`, `tailBehavior: "minimal"`. Your aggressive cut is preserved.
+Migration handles the summary engine and explicit command: `compactionEngine: "blackhole"`, `tailBehavior: "minimal"`. The aggressive cut is preserved for `/blackhole`; native automatic compaction uses Pi's prepared cut and Pi's threshold.
 
 To explicitly confirm in config:
 ```json
 { "compactionEngine": "blackhole", "tailBehavior": "minimal" }
 ```
 
-### "I had `memory: false` and want NO auto-compaction"
+### "I had `compactAfterTokens` or `midRunCompaction`"
 
-Old behavior: `memory: false` blocked auto-compaction *and* disabled OM.
+Those keys no longer affect runtime behavior. Configure Pi's `compaction.reserveTokens` using the conversion above. Leave Pi compaction enabled to get cooperative checks during long tool loops.
 
-New config to match:
-```json
-{ "memory": false, "compaction": "manual" }
-```
+### "I had `memory: false` and want Pi to own compaction"
 
-Or if you want truly no compaction at all:
+Use:
 ```json
 { "memory": false, "compaction": "off" }
 ```
+
+Pi continues native compaction; Blackhole does not initiate it.
 
 ### "I want Pi's default compaction back (no blackhole)"
 
@@ -158,16 +167,11 @@ Or if you want truly no compaction at all:
 { "compactionEngine": "pi-default" }
 ```
 
-Blackhole's auto-trigger will return early and let Pi handle compaction. If you also want the trigger disabled:
-```json
-{ "compaction": "manual", "compactionEngine": "pi-default" }
-```
+Blackhole registers no compaction trigger. This setting leaves Pi's native summary unchanged.
 
-### "I want the aggressive pi-vcc cut for /blackhole but gentle Pi cut for auto"
+### "I want the aggressive pi-vcc cut for /blackhole but Pi's native cut otherwise"
 
-This is the current default. Both auto-triggered and `/blackhole` use `"minimal"`:
-- Auto-triggered → `tailBehavior: "minimal"` (always aggressive)
-- `/blackhole` → `tailBehavior: "minimal"` (aggressive)
+This is the default: native compaction preserves Pi's prepared cut, while `/blackhole` uses `tailBehavior: "minimal"`.
 
 ### "I want backup before migrating"
 

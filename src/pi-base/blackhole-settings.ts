@@ -55,13 +55,13 @@ export const config = new ConfigManager<UnifiedConfig>({
       type: "enum",
       label: "Compaction mode",
       description:
-        "auto=trigger on threshold, manual=only /blackhole, off=auto:Pi handles, /blackhole:blackhole pipeline",
+        "auto=Blackhole handles Pi's native compaction, manual/off=Pi handles it; /blackhole always stays explicit",
       value: cfg.compaction,
       options: ["auto", "manual", "off"],
       optionLabels: {
-        auto: "auto — trigger on threshold",
+        auto: "auto — customize Pi's native compaction",
         manual: "manual — only /blackhole",
-        off: "off — auto:Pi handles, /blackhole:blackhole pipeline",
+        off: "off — Pi handles native compaction",
       },
     },
     {
@@ -82,7 +82,7 @@ export const config = new ConfigManager<UnifiedConfig>({
       type: "enum",
       label: "Visible tail",
       description:
-        "minimal=keep last user message only (default), pi-default=keep Pi's preserved visible context",
+        "Tail used by explicit /blackhole; native compaction always preserves Pi's prepared cut",
       value: cfg.tailBehavior,
       options: ["minimal", "pi-default"],
       optionLabels: {
@@ -90,31 +90,6 @@ export const config = new ConfigManager<UnifiedConfig>({
         "pi-default": "pi-default — keep Pi's preserved visible context",
       },
     },
-    {
-      key: "midRunCompaction",
-      type: "enum",
-      label: "Mid-run compaction",
-      description:
-        "resume=compact at threshold during tool loops and continue (default), pause=compact and stop, off=only check when run ends",
-      value: cfg.midRunCompaction,
-      options: ["resume", "pause", "off"],
-      optionLabels: {
-        resume: "resume — compact and continue (default)",
-        pause: "pause — compact and stop",
-        off: "off — only check when run ends",
-      },
-    },
-    {
-      key: "compactAfterTokens",
-      type: "number",
-      label: "Auto-compact threshold",
-      description: "Token count that triggers auto-compaction when reached",
-      value: cfg.compactAfterTokens,
-      min: 1_000,
-      max: 500_000,
-      step: 1_000,
-    },
-
     // ── Observational Memory ──
     {
       key: "memory",
@@ -364,7 +339,6 @@ export const config = new ConfigManager<UnifiedConfig>({
     const REQUIRED_NUMERIC_KEYS: readonly (keyof UnifiedConfig)[] = [
       "observeAfterTokens",
       "reflectAfterTokens",
-      "compactAfterTokens",
       "observationsPoolMaxTokens",
       "observationsPoolTargetTokens",
       "reflectorInputMaxTokens",

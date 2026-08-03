@@ -35,7 +35,7 @@ const testDir = join(tmpdir(), `pi-blackhole-modal-test-${Date.now()}`);
 
 const DEFAULTS = {
   compaction: "auto",
-  compactAfterTokens: 81_000,
+  workerBudget: 81_000,
   observeAfterTokens: 15_000,
   memory: true,
 } as const;
@@ -75,7 +75,7 @@ describe("openSettings globalConfigDir forwarding", () => {
           options: ["auto", "manual", "off"],
         },
         {
-          key: "compactAfterTokens",
+          key: "workerBudget",
           type: "number",
           label: "Tokens",
           value: 185_000,
@@ -111,5 +111,10 @@ describe("openSettings globalConfigDir forwarding", () => {
     expect(capturedOptions).toHaveLength(1);
     const opts = capturedOptions[0];
     expect(opts.globalConfigDir).toBe(join(testDir, "pi-blackhole"));
+    const keys = (opts.fields as Array<{ key: string }>).map(
+      (field) => field.key,
+    );
+    expect(keys).not.toContain("midRunCompaction");
+    expect(keys).not.toContain("compactAfterTokens");
   });
 });

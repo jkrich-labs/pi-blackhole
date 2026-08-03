@@ -34,7 +34,7 @@ beforeAll(() => {
         compactionEngine: "blackhole",
         tailBehavior: "pi-default",
         memory: true,
-        compactAfterTokens: 81000,
+        observeAfterTokens: 15000,
         debug: false,
       },
       null,
@@ -126,15 +126,15 @@ describe("createConfigureOverlay", () => {
   });
 
   test("enter toggles boolean field", () => {
-    // First navigate to memory field (index 5 in FIELDS, type boolean)
+    // First navigate to memory field (index 3 in FIELDS, type boolean)
     const overlay = createConfigureOverlay(
       configPath,
       mockTheme,
       makeTui(),
       () => {},
     );
-    // Navigate down to memory field (5th field, 0-indexed)
-    for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[B");
+    // Navigate down to memory field (index 3)
+    for (let i = 0; i < 3; i++) overlay.handleInput("\x1b[B");
     // Toggle
     overlay.handleInput("\r");
     const lines = overlay.render(80).join("\n");
@@ -151,12 +151,12 @@ describe("createConfigureOverlay", () => {
     );
     // Default selection is first field (compaction mode), should show its helpText
     const lines = overlay.render(80).join("\n");
-    expect(lines).toContain("auto=trigger on threshold");
+    expect(lines).toContain("auto=Blackhole handles Pi's native compaction");
     // Navigate to tailBehavior field (index 2)
     overlay.handleInput("\x1b[B");
     overlay.handleInput("\x1b[B");
     const lines2 = overlay.render(80).join("\n");
-    expect(lines2).toContain("pi-default=keep Pi");
+    expect(lines2).toContain("native compaction preserves Pi's prepared cut");
   });
 
   test("escape closes without saving", () =>
@@ -272,8 +272,8 @@ describe("createConfigureOverlay", () => {
         makeTui(),
         () => {},
       );
-      // Navigate down to memory field (index 5, boolean, initially on)
-      for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[1;1B");
+      // Navigate down to memory field (index 3, boolean, initially on)
+      for (let i = 0; i < 3; i++) overlay.handleInput("\x1b[1;1B");
       // Verify it's showing "on" before toggle
       const before = overlay.render(80).join("\n");
       expect(before).toContain("Observational memory");
@@ -292,8 +292,8 @@ describe("createConfigureOverlay", () => {
           makeTui(),
           done,
         );
-        // Navigate to compactAfterTokens (index 4, number field)
-        for (let i = 0; i < 4; i++) overlay.handleInput("\x1b[1;1B");
+        // Navigate to observeAfterTokens (index 5, number field)
+        for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[1;1B");
         overlay.handleInput("\x1b[13u"); // Kitty enter → start editing
         const origLength = overlay.render(80).join("\n");
         overlay.handleInput("\x1b[127u"); // Kitty backspace
@@ -310,8 +310,8 @@ describe("createConfigureOverlay", () => {
         makeTui(),
         () => {},
       );
-      // Navigate to compactAfterTokens (index 4, number field)
-      for (let i = 0; i < 4; i++) overlay.handleInput("\x1b[1;1B");
+      // Navigate to observeAfterTokens (index 5, number field)
+      for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[1;1B");
       overlay.handleInput("\x1b[13u"); // Kitty enter → start editing
       overlay.handleInput("\x1b[127u"); // backspace to clear
       overlay.handleInput("\x1b[48u"); // Kitty '0'
@@ -328,8 +328,8 @@ describe("createConfigureOverlay", () => {
         makeTui(),
         () => {},
       );
-      // Navigate to compactAfterTokens (index 4, number field)
-      for (let i = 0; i < 4; i++) overlay.handleInput("\x1b[1;1B");
+      // Navigate to observeAfterTokens (index 5, number field)
+      for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[1;1B");
       overlay.handleInput("\x1b[13u"); // Kitty enter → start editing
       const editingOutput = overlay.render(80).join("\n");
       overlay.handleInput("\x1b[9u"); // Kitty tab → exit edit
@@ -345,8 +345,8 @@ describe("createConfigureOverlay", () => {
         makeTui(),
         () => {},
       );
-      // Navigate to memory field (index 5, boolean, initially on)
-      for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[1;1B");
+      // Navigate to memory field (index 3, boolean, initially on)
+      for (let i = 0; i < 3; i++) overlay.handleInput("\x1b[1;1B");
       const before = overlay.render(80).join("\n");
       overlay.handleInput("\x1b[32u"); // Kitty space
       const after = overlay.render(80).join("\n");

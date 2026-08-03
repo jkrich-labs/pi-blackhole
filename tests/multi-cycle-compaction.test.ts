@@ -32,7 +32,7 @@ const comp = (id: string, firstKeptEntryId?: string) => ({
 // T41: 3 cycles with pi-default — each compiles disjoint batches
 // ---------------------------------------------------------------------------
 
-describe("T41: 3 auto-compact cycles with pi-default", () => {
+describe("T41: 3 explicit buildOwnCut cycles with pi-default tail", () => {
   test("messages compiled in cycle 1 are NOT recompiled in cycle 2", () => {
     // Cycle 1: branch with 8 messages, Pi cuts at m5
     // buildOwnCut with pi-default → compile m1-m4, keep m5-m8
@@ -167,12 +167,12 @@ describe("T41: 3 auto-compact cycles with pi-default", () => {
 });
 
 // ---------------------------------------------------------------------------
-// T42: /blackhole (minimal) after pi-default auto-compact
+// T42: /blackhole (minimal) after a pi-default-tail explicit cut
 // ---------------------------------------------------------------------------
 
-describe("T42: /blackhole after pi-default auto-compact", () => {
+describe("T42: /blackhole after a pi-default-tail explicit cut", () => {
   test("/blackhole compiles everything since last compaction", () => {
-    // First, pi-default auto-compact: Pi cuts at m5
+    // First, explicit pi-default-tail cut at m5
     // Compile m1-m4, keep m5-m8
     const autoCompact = buildOwnCut(
       [
@@ -216,7 +216,7 @@ describe("T42: /blackhole after pi-default auto-compact", () => {
   });
 
   test("/blackhole after pi-default with orphan recovery still works", () => {
-    // Auto-compact with compact-all (no user > idx 0)
+    // Explicit compact-all (no user > idx 0)
     const autoCompact = buildOwnCut(
       [
         msg("m1", "user", "go"),
@@ -286,16 +286,9 @@ describe("T43: Switch tailBehavior mid-session", () => {
     expect(c2.messages).toHaveLength(2); // m1,m2 compiled
   });
 
-  test("effective tail behavior in hook changes per invocation (isPiVcc flag)", () => {
-    // Hook resolves effectiveTailBehavior per call:
-    //   /blackhole → minimal (even if config says pi-default)
-    //   auto → pi-default (even if no config key set)
-    // This is already tested in T25, T36, T37. This test verifies the
-    // combination works with real branch data.
-
-    // Simulate auto-triggered: isPiVcc=false → effective=pi-default
-    // Pi cut at m3 → compile m1,m2
-    const autoResult = buildOwnCut(
+  test("buildOwnCut supports both explicit tail behaviors", () => {
+    // Explicit /blackhole can opt into Pi's prepared tail boundary.
+    const piTailResult = buildOwnCut(
       [
         msg("m1", "user", "a"),
         msg("m2", "assistant", "b"),
@@ -303,15 +296,14 @@ describe("T43: Switch tailBehavior mid-session", () => {
         msg("m4", "assistant", "d"),
       ],
       "m3",
-      "pi-default", // effective tail behavior for auto
+      "pi-default",
     );
-    expect(autoResult.ok).toBe(true);
-    if (!autoResult.ok) return;
-    expect(autoResult.firstKeptEntryId).toBe("m3");
-    expect(autoResult.messages).toHaveLength(2);
+    expect(piTailResult.ok).toBe(true);
+    if (!piTailResult.ok) return;
+    expect(piTailResult.firstKeptEntryId).toBe("m3");
+    expect(piTailResult.messages).toHaveLength(2);
 
-    // Simulate /blackhole: isPiVcc=true → effective=minimal
-    // Pi cut would be m3 but minimal ignores it → cuts at m3 anyway (same result here)
+    // Minimal ignores Pi's cut and chooses the last user turn.
     const blackholeResult = buildOwnCut(
       [
         msg("m1", "user", "a"),
@@ -320,7 +312,7 @@ describe("T43: Switch tailBehavior mid-session", () => {
         msg("m4", "assistant", "d"),
       ],
       "m3",
-      "minimal", // effective tail behavior for /blackhole
+      "minimal",
     );
     expect(blackholeResult.ok).toBe(true);
     if (!blackholeResult.ok) return;
@@ -330,10 +322,10 @@ describe("T43: Switch tailBehavior mid-session", () => {
 });
 
 // ---------------------------------------------------------------------------
-// T44: memory:false + auto-compact runs (no OM injection, no crash)
+// T44: memory:false + explicit buildOwnCut (no OM injection, no crash)
 // ---------------------------------------------------------------------------
 
-describe("T44: memory:false + auto-compact", () => {
+describe("T44: memory:false + explicit buildOwnCut", () => {
   test("buildOwnCut works normally with memory disabled", () => {
     // memory is orthogonal to buildOwnCut — it only affects OM injection in the hook
     // This test verifies buildOwnCut doesn't crash or change behavior

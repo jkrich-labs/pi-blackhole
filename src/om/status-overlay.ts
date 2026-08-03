@@ -31,9 +31,7 @@ export interface StatusInfo {
   compactionEngine: "blackhole" | "pi-default";
   tailBehavior: "pi-default" | "minimal";
   memory: boolean;
-  compactAfterTokens: number;
   consolidationInFlight: boolean;
-  compactInFlight: boolean;
   lastObserverError?: string;
   lastReflectorError?: string;
   lastDropperError?: string;
@@ -86,17 +84,9 @@ export function createStatusOverlay(
     { label: "Engine", value: info.compactionEngine },
     { label: "Tail behavior", value: info.tailBehavior },
     { label: "Memory", value: info.memory ? "Enabled" : "Disabled" },
-    {
-      label: "Threshold",
-      value: `${info.compactAfterTokens.toLocaleString()} tok`,
-    },
   ];
 
   const pipelineItems: { label: string; value: string }[] = [
-    {
-      label: "Compaction in flight",
-      value: info.compactInFlight ? "yes" : "no",
-    },
     {
       label: "Consolidation in flight",
       value: info.consolidationInFlight ? "yes" : "no",

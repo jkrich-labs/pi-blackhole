@@ -319,14 +319,14 @@ export const registerBeforeCompactHook = (
     // Otherwise, only handle when user opted in via settings.
     const isPiVcc = customInstructions === PI_VCC_COMPACT_INSTRUCTION;
 
-    // NEW: Unified compaction guards
-    // compaction "off": blackhole skips auto-triggered, but /blackhole still uses blackhole pipeline
+    // Unified compaction guards.
+    // compaction "off": Pi handles native compaction; /blackhole stays explicit.
     if (omRuntime.config.compaction === "off" && !isPiVcc) {
       trace("before_compact.return_early", { reason: "compaction_off" });
       return;
     }
 
-    // compactionEngine "pi-default" means let Pi handle auto-triggered compactions
+    // compactionEngine "pi-default" means let Pi generate native summaries.
     if (omRuntime.config.compactionEngine === "pi-default" && !isPiVcc) {
       trace("before_compact.return_early", {
         reason: "compactionEngine_pi_default",
@@ -364,9 +364,9 @@ export const registerBeforeCompactHook = (
       }
     }
 
-    // Determine effective tail behavior for buildOwnCut
-    // Both /blackhole and auto-triggered default to "minimal" (aggressive cut);
-    // users can opt into "pi-default" (gentler) by setting tailBehavior in config.
+    // Explicit /blackhole keeps its intentionally aggressive/custom cut behavior.
+    // Native compaction must use Pi's prepared boundary verbatim, including split-turn
+    // prefix messages, so Blackhole cooperates with Pi's context-window decisions.
     const effectiveTailBehavior = omRuntime.config.tailBehavior ?? "minimal";
 
     trace("before_compact.tail_behavior", {
@@ -376,11 +376,21 @@ export const registerBeforeCompactHook = (
       piFirstKeptEntryId: preparation.firstKeptEntryId,
     });
 
-    const ownCut = buildOwnCut(
-      branchEntries as any[],
-      preparation.firstKeptEntryId,
-      effectiveTailBehavior,
-    );
+    const ownCut: OwnCutResult = isPiVcc
+      ? buildOwnCut(
+          branchEntries as any[],
+          preparation.firstKeptEntryId,
+          effectiveTailBehavior,
+        )
+      : {
+          ok: true,
+          messages: [
+            ...preparation.messagesToSummarize,
+            ...(preparation.turnPrefixMessages ?? []),
+          ],
+          firstKeptEntryId: preparation.firstKeptEntryId,
+          compactAll: false,
+        };
     if (!ownCut.ok) {
       const lastComp = [...branchEntries]
         .reverse()
@@ -574,7 +584,7 @@ export const registerBeforeCompactHook = (
         : [];
 
     dbg(omRuntime.config.debug, {
-      usedOwnCut: true,
+      usedOwnCut: isPiVcc,
       messagesToSummarize: agentMessages.length,
       messagesPreviewHead: agentMessages.slice(0, 3).map((m: any) => ({
         role: m.role,
@@ -642,8 +652,8 @@ export const registerBeforeCompactHook = (
     };
   });
 
-  // Fire success toast for /compact path only (delayed to let UI settle).
-  // /blackhole path uses its own onComplete callback in the command handler.
+  // Fire success toast for Pi-native compaction only (delayed to let UI settle).
+  // /blackhole uses its own onComplete callback in the command handler.
   pi.on("session_compact", (event, ctx) => {
     if (!event.fromExtension) return;
     if (omRuntime.compactWasPiVcc) return; // /blackhole handles its own toast via onComplete

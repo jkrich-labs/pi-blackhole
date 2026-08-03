@@ -14,9 +14,7 @@ const defaultInfo = {
   compactionEngine: "blackhole" as const,
   tailBehavior: "pi-default" as const,
   memory: true,
-  compactAfterTokens: 81000,
   consolidationInFlight: false,
-  compactInFlight: false,
 };
 
 describe("createStatusOverlay", () => {
@@ -66,7 +64,7 @@ describe("createStatusOverlay", () => {
       () => {},
     );
     const joined = overlay.render(80).join("\n");
-    expect(joined).toContain("Compaction in flight");
+    expect(joined).not.toContain("Compaction in flight");
     expect(joined).toContain("Consolidation in flight");
   });
 
@@ -141,8 +139,8 @@ describe("createStatusOverlay", () => {
           done();
         },
       );
-      // Navigate to "Open configure overlay" action (contiguous nav index 7)
-      for (let i = 0; i < 7; i++) overlay.handleInput("\x1b[B");
+      // Navigate past 4 config rows + 1 pipeline row to the configure action.
+      for (let i = 0; i < 5; i++) overlay.handleInput("\x1b[B");
       overlay.handleInput("\r"); // enter
     }));
 

@@ -25,7 +25,7 @@ function makeEnv(initial = 180000) {
   };
   const row = {
     field: {
-      key: "compactAfterTokens",
+      key: "observeAfterTokens",
       type: "number",
       label: "T",
       value: initial,

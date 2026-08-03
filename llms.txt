@@ -61,14 +61,13 @@ src/
 │   ├── model-budget.ts        # effectiveContextWindow() — context window override resolution order
 │   ├── debug-log.ts           # Debug logging (rotation, format)
 │   ├── retryable-error.ts     # Regex patterns for retryable error detection
-│   ├── compaction-trigger.ts  # Auto-compaction trigger on agent_end — wait loop, idle polling, session identity checks
 │   └── ledger/
 │       ├── index.ts           # Core OM operations: folding, projection, coverage markers, observation/reflection queries
 │       ├── types.ts           # Entry, Observation, Reflection, coverage-marker entry schemas
 │       ├── fold.ts            # Ledger folding — compaction-safe observation pool management
 │       └── recall.ts          # Ledger index for reverse recall lookup (OM→recall coupling)
 └── hooks/
-    └── before-compact.ts      # The join point: vcc compile() + OM projection injection + ownCut/branch cutting logic
+    └── before-compact.ts      # Native prepared-cut summaries + explicit /blackhole ownCut + OM injection
 ```
 
 Then inspect the user's environment:
@@ -123,13 +122,13 @@ Each question below has:
 
 ### Question 1: Compaction mode
 
-**Agent context:** This is the single most impactful decision. Three modes control when and how compaction fires. The key conceptual model:
+**Agent context:** Pi always owns compaction timing. These modes choose whether Blackhole customizes Pi's native summary and how OM pending data is handled:
 
-| Mode | Auto-compact | `/compact` (Pi built-in) | `/blackhole` |
-|------|:---:|:---:|:---:|
-| `"auto"` | blackhole fires at threshold | blackhole handles | blackhole handles |
-| `"manual"` | skipped | Pi handles | blackhole handles |
-| `"off"` | skipped (Pi handles) | Pi handles | blackhole handles |
+| Mode | Pi native compaction and `/compact` | `/blackhole` |
+|------|:---:|:---:|
+| `"auto"` | Blackhole summary + OM | Blackhole explicit cut |
+| `"manual"` | Pi summary; OM remains pending | Blackhole explicit cut + pending flush |
+| `"off"` | Pi summary | Blackhole explicit cut |
 
 **`compaction: "off"` does NOT block `/blackhole`** — explicit `/blackhole` always uses the blackhole pipeline regardless of mode. This is intentional: even in Off mode, the user can type `/blackhole` to get the structured summary once in a while.
 
@@ -139,9 +138,9 @@ If user picks Off, ask separately whether they also want to disable memory (`mem
 
 > pi-blackhole has three modes for compaction (compressing old conversation to save context space):
 >
-> - **Auto** — install and forget. Compaction fires automatically when enough conversation accumulates (~80k tokens by default). The extension handles everything. Best for most people.
-> - **Manual** — compaction only happens when you type `/blackhole`. You control when context gets compressed. Observations still accumulate in the background automatically. Good if you want to decide the right moment to compress.
-> - **Off** — Pi handles compaction normally. pi-blackhole only activates when you explicitly use `/blackhole`. Workers still run unless you also disable memory. Useful if you mainly want the memory features without changing how compaction works.
+> - **Auto** — Pi decides when to compact; Blackhole writes the structured native summary and injects memory. Best for most people.
+> - **Manual** — Pi handles native compaction, while Blackhole memory stays pending until you explicitly run `/blackhole`.
+> - **Off** — Pi handles native compaction normally. Blackhole only activates when you explicitly use `/blackhole`. Workers still run unless you also disable memory.
 >
 > Which fits how you work?
 
@@ -201,42 +200,38 @@ After user chooses, examine what's available and propose specific models. The ta
 
 ### Question 3: Context size
 
-**Agent context:** This determines ALL token thresholds — `compactAfterTokens`, `observeAfterTokens`, `reflectAfterTokens`, `observerChunkMaxTokens`, `observationsPoolMaxTokens`, `reflectorInputMaxTokens`, `dropperInputMaxTokens`. They all scale from `compactAfterTokens` which should be ~65% of the model's context window.
+**Agent context:** This sizes observational-memory worker thresholds and input budgets: `observeAfterTokens`, `reflectAfterTokens`, `observerChunkMaxTokens`, `observationsPoolMaxTokens`, `reflectorInputMaxTokens`, and `dropperInputMaxTokens`. Blackhole does not configure or trigger Pi compaction.
 
-The interaction with Pi's own threshold: Pi has `keepRecentTokens` (~20k tokens kept by default). Blackhole's `compactAfterTokens` is independent — it's the *trigger* point, not the *keep* point. When blackhole's trigger fires, `tailBehavior` determines what's kept visible.
-
-**Scaling rationale:** The ratios are designed so workers always have enough headroom. `compactAfterTokens` at 65% means there's 35% headroom for system prompts, tool definitions, and the summary itself. The observer chunk is capped at half of that so it never floods itself. The reflector/dropper budgets match `compactAfterTokens` because they need to see all accumulated observations plus summaries.
+Use ~65% of the model context window as a private sizing baseline for worker input budgets. Pi's own settings control compaction timing and retained context.
 
 **User-facing statement:**
 
-> What's the context window of your main conversation model? This tells me when compaction should fire and how much data the workers can process per run.
->
-> Rule of thumb: compaction triggers at about 60-70% of your model's context window, leaving headroom for tools and system prompts.
+> What's the context window of your main conversation model? This lets me size the background memory workers safely. Compaction timing itself stays managed by Pi.
 >
 > Standard presets:
-> - **Small models** (~32-64k context) — compact at ~30k tokens
-> - **Medium models** (~128k — GPT-4o, Claude Sonnet, Gemini Pro) — compact at ~80k tokens (this is the default, works for most people)
-> - **Large models** (~200k+ — Claude Opus, Gemini Ultra, big local models) — compact at ~180k tokens
+> - **Small models** (~32-64k context) — lower worker thresholds and ~30k maximum worker inputs
+> - **Medium models** (~128k) — default worker thresholds and ~80k maximum worker inputs
+> - **Large models** (~200k+) — larger batches and ~160k maximum worker inputs
 >
 > Tell me your model name and its context window, or just pick a preset.
 
 ### Question 4 (optional): Compaction engine behavior
 
-**Agent context:** `compactionEngine` controls *who* handles the compaction *content* and *timing*. Only matters when `compaction: "auto"`. For `"manual"`/`"off"`, the engine field is irrelevant because blackhole's hook lets Pi handle everything except `/blackhole`.
+**Agent context:** `compactionEngine` controls who writes native compaction content; Pi always controls timing and prepares the cut. It matters only when `compaction: "auto"`.
 
 The interaction matrix:
-| `compaction` | `compactionEngine` | Auto-trigger | `/compact` | `/blackhole` |
-|---|---|---|---|---|
-| auto | blackhole | blackhole fires at threshold | blackhole handles | blackhole handles |
-| auto | pi-default | trigger skips (Pi decides when) | Pi handles | blackhole handles |
-| manual | (any) | skipped | Pi handles | blackhole handles |
-| off | (any) | skipped | Pi handles | blackhole handles |
+| `compaction` | `compactionEngine` | Pi native compaction + `/compact` | `/blackhole` |
+|---|---|---|---|
+| auto | blackhole | Blackhole summary + OM using Pi's prepared cut | Blackhole explicit cut |
+| auto | pi-default | Pi summary | Blackhole explicit cut |
+| manual | (any) | Pi summary; OM remains pending | Blackhole explicit cut + pending flush |
+| off | (any) | Pi summary | Blackhole explicit cut |
 
-`tailBehavior` controls how much stays visible after compaction. Only applies when `compactionEngine: "blackhole"`:
-- `"minimal"` (default) — aggressive: keep only the last user message. Everything before gets compiled and removed from view.
-- `"pi-default"` — gentle: use Pi's `firstKeptEntryId`, respects Pi's `keepRecentTokens` (~20k tokens kept visible).
+`tailBehavior` controls only explicit `/blackhole`:
+- `"minimal"` (default) — keep only the last user message.
+- `"pi-default"` — use Pi's prepared visible-tail boundary when available.
 
-Both `/blackhole` and auto-triggered default to `"minimal"`. Set explicitly to `"pi-default"` for a gentler cut.
+Native compaction always preserves Pi's `firstKeptEntryId` and split-turn prefix regardless of `tailBehavior`.
 
 **User-facing statement:**
 
@@ -266,8 +261,7 @@ Based on interview answers, build the config object. Write it to:
   // ── Compaction mode ──
   "compaction": "auto",           // "auto" | "manual" | "off"
   "compactionEngine": "blackhole", // "blackhole" | "pi-default" — irrelevant for manual/off
-  "tailBehavior": "minimal",      // "minimal" (last user msg only, default) | "pi-default" (Pi's gentler cut)
-  "compactAfterTokens": 81000,    // auto-compaction threshold, ~65% of model's context window
+  "tailBehavior": "minimal",      // explicit /blackhole cut only; native compaction keeps Pi's cut
 
   // ── Memory ──
   "memory": true,                 // false = no workers, no memory injection
@@ -287,15 +281,15 @@ Based on interview answers, build the config object. Write it to:
   "reflectorFallbackModels": [ ... ],
   "dropperFallbackModels":   [ ... ],
 
-  // ── Token thresholds (scale from compactAfterTokens) ──
-  "observeAfterTokens": 15000,         // compactAfterTokens / ~5.4
-  "reflectAfterTokens": 25000,         // compactAfterTokens / ~3.2
-  "observerChunkMaxTokens": 40000,     // compactAfterTokens / ~2 — max conversation chunk sent to observer per run
+  // ── Observational-memory thresholds and budgets ──
+  "observeAfterTokens": 15000,         // observer cadence
+  "reflectAfterTokens": 25000,         // reflector/dropper cadence
+  "observerChunkMaxTokens": 40000,     // max conversation chunk sent to observer per run
   "observerPreambleMaxTokens": 0,      // 0 = auto (30% of chunk). Caps prior-observation preamble in manual mode only.
-  "observationsPoolMaxTokens": 20000,  // compactAfterTokens / ~4 — max active observation pool before dropper prunes
+  "observationsPoolMaxTokens": 20000,  // max active observation pool before dropper prunes
   "observationsPoolTargetTokens": 10000, // optional — dropper target after pruning; defaults to half of pool max
-  "reflectorInputMaxTokens": 80000,    // ~compactAfterTokens
-  "dropperInputMaxTokens": 80000,      // ~compactAfterTokens
+  "reflectorInputMaxTokens": 80000,    // reflector input cap
+  "dropperInputMaxTokens": 80000,      // dropper input cap
   "dropperPressureThreshold": 0.70,    // pool reaches 70% of reflectorInputMaxTokens → dropper fires even without new data
   "agentMaxTurns": 16                  // max agent-loop turns per worker per run
 }
@@ -322,11 +316,10 @@ Each model entry supports these fields:
 
 ### Context size presets
 
-Match `compactAfterTokens` to ~65% of the user's model context window. Then scale thresholds proportionally:
+Use these presets for observational-memory cadence and worker input limits. They do not affect Pi compaction timing:
 
 | Setting | ~128k model (default) | ~64k model (low) | ~200k+ model (high) |
 |---------|:---------------------:|:-----------------:|:-------------------:|
-| `compactAfterTokens` | 81000 | 30000 | 180000 |
 | `observeAfterTokens` | 15000 | 5000 | 20000 |
 | `reflectAfterTokens` | 25000 | 10000 | 40000 |
 | `observerChunkMaxTokens` | 40000 | 15000 | 80000 |
@@ -334,18 +327,18 @@ Match `compactAfterTokens` to ~65% of the user's model context window. Then scal
 | `reflectorInputMaxTokens` | 80000 | 30000 | 160000 |
 | `dropperInputMaxTokens` | 80000 | 30000 | 160000 |
 
-Sizing formula (for non-standard context windows):
+For non-standard context windows, choose a `worker_budget` around 65% of model context, then start with:
+
 ```
-compactAfterTokens:        round(model_context * 0.65,     nearest_1000)
-observeAfterTokens:        round(compactAfterTokens / 5.4, nearest_1000)
-reflectAfterTokens:        round(compactAfterTokens / 3.2, nearest_1000)
-observerChunkMaxTokens:    round(compactAfterTokens / 2,   nearest_1000)
-observationsPoolMaxTokens: round(compactAfterTokens / 4,   nearest_1000)
-reflectorInputMaxTokens:   round(compactAfterTokens,       nearest_1000)
-dropperInputMaxTokens:     round(compactAfterTokens,       nearest_1000)
+observeAfterTokens:        round(worker_budget / 5.4, nearest_1000)
+reflectAfterTokens:        round(worker_budget / 3.2, nearest_1000)
+observerChunkMaxTokens:    round(worker_budget / 2,   nearest_1000)
+observationsPoolMaxTokens: round(worker_budget / 4,   nearest_1000)
+reflectorInputMaxTokens:   round(worker_budget,       nearest_1000)
+dropperInputMaxTokens:     round(worker_budget,       nearest_1000)
 ```
 
-The ratios are the same as the default 128k presets — scale linearly. The default presets are slightly hand-tuned from pure math for cost-efficiency (observer threshold is raised a bit, reflector similarly). For custom sizes, the formulas above are a good starting point; the user can tune from there.
+These are worker safety/cost starting points only. Configure Pi's native compaction threshold separately.
 
 ### Fallback chain strategy
 
@@ -387,7 +380,6 @@ If the user doesn't want per-worker tuning, just set `model` — all workers fal
 
   "observeAfterTokens": 15000,
   "reflectAfterTokens": 25000,
-  "compactAfterTokens": 81000,
   "observerChunkMaxTokens": 40000,
   "observationsPoolMaxTokens": 20000,
   "reflectorInputMaxTokens": 80000,
@@ -555,7 +547,7 @@ These are processed in `loadUnifiedConfig()` in `unified-config.ts`. The passive
 
 **Do not touch `auth.json`.** It contains API keys. Never read it, never reference it.
 
-**Do not set `compactAfterTokens` the user's model can't handle.** 65% of context window max. If the model has 32k context, `compactAfterTokens` should be ~20k, not 81k. The compaction fires, generates a summary, and keeps a tail — if the sum of summary + tail + system prompt exceeds the model's context, the model will fail or degrade.
+**Do not add `compactAfterTokens` or `midRunCompaction`.** They are retired compatibility keys and ignored. Configure `compaction.reserveTokens` in Pi's global `~/.pi/agent/settings.json` or project `.pi/settings.json`; for one model, convert an old threshold with `reserveTokens = model contextWindow - old compactAfterTokens`. One reserve value yields different absolute thresholds across models with different windows. Use Blackhole's token settings only for observational-memory cadence and worker input budgets.
 
 **Do not set model fields without `provider` and `id`.** Both are required. Setting just one — e.g. `{ "provider": "openrouter" }` without an `id` — silently ignores the entire model block. The parser checks both are non-empty strings. Same for fallback array entries: invalid entries (missing provider or id) are filtered out silently.
 

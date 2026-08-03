@@ -45,7 +45,7 @@ const FIELDS: FieldDef[] = [
     section: "Compaction",
     enumValues: ["auto", "manual", "off"],
     helpText:
-      "auto=trigger on threshold, manual=only /blackhole, off=auto:Pi handles, /blackhole:blackhole pipeline",
+      "auto=Blackhole handles Pi's native compaction, manual/off=Pi handles it; /blackhole stays explicit",
   },
   {
     key: "compactionEngine",
@@ -63,25 +63,8 @@ const FIELDS: FieldDef[] = [
     section: "Compaction",
     enumValues: ["minimal", "pi-default"],
     helpText:
-      "minimal=keep last user message only (default), pi-default=keep Pi's preserved visible context",
+      "Tail used by explicit /blackhole; native compaction preserves Pi's prepared cut",
   },
-  {
-    key: "midRunCompaction",
-    label: "Mid-run compaction",
-    type: "enum",
-    section: "Compaction",
-    enumValues: ["resume", "pause", "off"],
-    helpText:
-      "resume=compact at threshold during tool loops and continue (default), pause=compact and stop, off=only check when run ends",
-  },
-  {
-    key: "compactAfterTokens",
-    label: "Auto-compact threshold",
-    type: "number",
-    section: "Compaction",
-    helpText: "Token count that triggers auto-compaction when reached",
-  },
-
   // ── Observational Memory ──
   {
     key: "memory",

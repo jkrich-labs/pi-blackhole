@@ -75,15 +75,28 @@ function createMockPi(initialConfig?: Record<string, unknown>) {
   };
 }
 
-function makeEvent(branchEntries: any[], customInstructions?: string) {
+function makeEvent(
+  branchEntries: any[],
+  customInstructions?: string,
+  preparationOverrides: Record<string, unknown> = {},
+) {
   return {
     type: "session_before_compact",
     customInstructions,
     branchEntries,
     preparation: {
+      firstKeptEntryId:
+        customInstructions === PI_VCC_COMPACT_INSTRUCTION
+          ? undefined
+          : (branchEntries.at(-1)?.id ?? "kept"),
+      messagesToSummarize: branchEntries
+        .filter((entry) => entry.type === "message")
+        .map((entry) => entry.message),
+      turnPrefixMessages: [],
       previousSummary: undefined,
       fileOps: { read: [], written: [], edited: [] },
       tokensBefore: 1000,
+      ...preparationOverrides,
     },
     signal: new AbortController().signal,
   };
@@ -97,6 +110,59 @@ const msg = (
   id,
   type: "message",
   message: { role, content },
+});
+
+describe("registerBeforeCompactHook: native compaction preparation", () => {
+  test("uses Pi's prepared messages, turn prefix, previous summary, and cut unchanged", () => {
+    const { pi, invoke, omRuntime } = createMockPi();
+    registerBeforeCompactHook(pi, omRuntime);
+
+    const entries = [
+      msg("m1", "user", "branch-only user"),
+      msg("m2", "assistant", "branch-only assistant"),
+      { id: "native-cut", type: "custom", customType: "test" },
+      msg("m3", "user", "kept user"),
+      msg("m4", "assistant", "kept assistant"),
+    ];
+    const result = invoke(
+      makeEvent(entries, undefined, {
+        firstKeptEntryId: "native-cut",
+        messagesToSummarize: [
+          { role: "user", content: "prepared history" },
+          { role: "assistant", content: "prepared response" },
+        ],
+        turnPrefixMessages: [
+          { role: "toolResult", content: "prepared prefix" },
+        ],
+        previousSummary: "[SESSION GOAL]\nPrior native summary",
+      }),
+    );
+
+    expect(result.compaction.firstKeptEntryId).toBe("native-cut");
+    expect(result.compaction.details.sourceMessageCount).toBe(3);
+    expect(result.compaction.details.previousSummaryUsed).toBe(true);
+  });
+
+  test("explicit /blackhole ignores Pi's prepared cut and uses buildOwnCut", () => {
+    const { pi, invoke, omRuntime } = createMockPi({ tailBehavior: "minimal" });
+    registerBeforeCompactHook(pi, omRuntime);
+
+    const entries = [
+      msg("m1", "user", "first"),
+      msg("m2", "assistant", "response"),
+      msg("m3", "user", "latest"),
+      msg("m4", "assistant", "latest response"),
+    ];
+    const result = invoke(
+      makeEvent(entries, PI_VCC_COMPACT_INSTRUCTION, {
+        firstKeptEntryId: "m1",
+        messagesToSummarize: [{ role: "user", content: "Pi preparation" }],
+      }),
+    );
+
+    expect(result.compaction.firstKeptEntryId).toBe("m3");
+    expect(result.compaction.details.sourceMessageCount).toBe(2);
+  });
 });
 
 describe("registerBeforeCompactHook: cancel paths", () => {
@@ -139,15 +205,16 @@ describe("registerBeforeCompactHook: cancel paths", () => {
     expect(result.compaction.firstKeptEntryId).toBe("");
   });
 
-  test("/compact with override=true cancels and notifies (NEW: was silent before)", () => {
+  test("native /compact trusts Pi's preparation even for a small prepared cut", () => {
     const { pi, invoke, notifyCalls, omRuntime } = createMockPi();
     omRuntime.config.overrideDefaultCompaction = true;
     registerBeforeCompactHook(pi, omRuntime);
 
     const entries = [msg("m1", "user"), msg("m2", "assistant")];
-    expect(invoke(makeEvent(entries, undefined))).toEqual({ cancel: true });
-    expect(notifyCalls).toHaveLength(1);
-    expect(notifyCalls[0].level).toBe("warning");
+    const result = invoke(makeEvent(entries, undefined));
+    expect(result.compaction.firstKeptEntryId).toBe("m2");
+    expect(result.compaction.details.sourceMessageCount).toBe(2);
+    expect(notifyCalls).toHaveLength(0);
   });
 
   test("/compact with override=false short-circuits (no notify, returns undefined)", () => {

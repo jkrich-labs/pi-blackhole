@@ -91,7 +91,7 @@ The two upstream projects each solve one half:
 
 ## How it works
 
-When you run `/blackhole` (or when auto-compaction fires), two things happen in one shot:
+When you run `/blackhole`, or when Pi starts native compaction with Blackhole enabled, two things happen in one shot:
 
 1. **The vcc pipeline** analyzes the transcript tail and produces a structured summary: session goal, file changes, commits, outstanding blockers, user preferences, and a rolling brief transcript.
 2. **Observational memory injection** renders accumulated observations and reflections from the session ledger and appends them below the summary.
@@ -187,10 +187,12 @@ When exact source context is needed for precision or traceability, use the `reca
 
 ## Compaction modes
 
-Two modes, one shared goal: keep your agent's context sharp without manual housekeeping.
+Two modes, one shared goal: keep your agent's context sharp while Pi owns compaction timing.
 
-- **Auto mode (default):** install and forget. Workers run, observations are appended as invisible conversation markers, compaction fires automatically when tokens exceed threshold.
-- **Manual mode (`compaction: "manual"` — the maintainer's daily driver):** same workers, same pipeline. But observations go to per-session disk buffers and compaction only happens when you run `/blackhole`. Cleaner conversation, manual schedule.
+Automatic thresholds are configured in Pi, not Blackhole: set `compaction.reserveTokens` in `~/.pi/agent/settings.json` or `.pi/settings.json`. Retired Blackhole keys `compactAfterTokens` and `midRunCompaction` are ignored; see [the migration guide](MIGRATION-GUIDE.md#migrating-retired-trigger-settings) for the conversion formula and model-window caveat.
+
+- **Auto mode (default):** workers run and observations are appended as invisible conversation markers. When Pi starts native compaction, Blackhole supplies the structured summary and OM injection for Pi's prepared cut.
+- **Manual mode (`compaction: "manual"`):** the same workers run, but observations go to per-session disk buffers. Pi handles native compaction; `/blackhole` explicitly flushes pending memory and uses Blackhole's custom cut.
 
 The tradeoff is simplicity vs cleanliness:
 
@@ -199,10 +201,11 @@ The tradeoff is simplicity vs cleanliness:
 | Workers run? | Yes | Yes |
 | Observations go to | Conversation markers (invisible in TUI) | Disk (`<sessionId>-pending.json`) |
 | Observations accumulate across runs | Branch markers (replaced each cycle) | Pending batches accumulated — `/blackhole-memory` shows pending counts |
-| Auto-compact on `agent_end` | Yes | No |
-| `/blackhole` | Optional — use it whenever you want | Required to flush + compact |
+| Native compaction timing | Managed by Pi | Managed by Pi |
+| Native summary engine | Blackhole | Pi default |
+| `/blackhole` | Optional — explicit custom cut | Flush pending memory + explicit custom cut |
 | Conversation history | OM marker entries between turns (they exist but don't clutter the display) | Clean — nothing between turns |
-| Use case | "I don't want to think about it" | "I want to control when context gets compressed" |
+| Use case | "Use Blackhole for native summaries" | "Keep native Pi summaries; invoke Blackhole explicitly" |
 
 **Does `/blackhole` work like a single `/compact` that Just Works?**
 
@@ -214,13 +217,13 @@ The difference from Pi's built-in `/compact`:
 
 ### Fully disabled
 
-Set `compaction: "off"` and `memory: false` (or the environment variable `PI_BLACKHOLE_PASSIVE=true` which sets both) to completely disable all background workers and blackhole's auto-compaction trigger. Pi handles auto-compaction normally. Explicit `/blackhole` still uses blackhole's pipeline. This is useful for debugging or if you want manual-only blackhole involvement.
+Set `compaction: "off"` and `memory: false` (or the environment variable `PI_BLACKHOLE_PASSIVE=true` which sets both) to disable all background workers and let Pi handle native compaction normally. Explicit `/blackhole` still uses Blackhole's pipeline. This is useful for debugging or manual-only Blackhole involvement.
 
 ### Without observational memory (vcc-only)
 
-Set `memory: false` or run `/blackhole om-off` for pure vcc compaction — no background workers, no memory injection. The compaction still uses the algorithmic vcc pipeline (not Pi's LLM-based compaction). Re-enable with `/blackhole om-on` or setting `memory: true`.
+Set `memory: false` or run `/blackhole om-off` for pure vcc compaction — no background workers or memory injection. With `compaction: "auto"`, Blackhole still supplies the algorithmic summary when Pi initiates native compaction. Re-enable memory with `/blackhole om-on` or `memory: true`.
 
-This is a lighter alternative to `compaction: "off"`: workers are off but blackhole's compaction engine still handles compaction.
+This is a lighter alternative to `compaction: "off"`: workers are off, but Blackhole can still customize Pi's native summary.
 
 ---
 
@@ -275,9 +278,9 @@ Everything else has sensible defaults.
 
 | Setting | Default | What it controls |
 |---|---|---|
-| `compaction` | `"auto"` | When compaction triggers: `"auto"` (blackhole auto-fires), `"manual"` (only `/blackhole`), `"off"` (Pi handles auto + `/compact`, `/blackhole` still works) |
-| `compactionEngine` | `"blackhole"` | Which engine handles auto-compaction: `"blackhole"` or `"pi-default"`. Only meaningful when `compaction: "auto"` — for `"manual"`/`"off"` the hook lets Pi handle everything except `/blackhole` |
-| `tailBehavior` | `"minimal"` | How much stays visible after compaction: `"minimal"` (last user message only, default) or `"pi-default"` (gentle, ~20k tokens). Both `/blackhole` and auto-triggered default to `"minimal"`; set explicitly to opt into gentler cut |
+| `compaction` | `"auto"` | `"auto"` customizes Pi's native compaction; `"manual"`/`"off"` let Pi handle native compaction. Explicit `/blackhole` always remains available |
+| `compactionEngine` | `"blackhole"` | Summary engine for native compaction when `compaction: "auto"`: Blackhole structured summary + OM, or Pi's default summary |
+| `tailBehavior` | `"minimal"` | Visible tail for explicit `/blackhole`. Native compaction always preserves Pi's prepared cut and split-turn prefix |
 | `memory` | `true` | `false` = OM workers off + no memory injection (compaction still runs) |
 | `model` | — | Base fallback model for all workers (last resort before session model) |
 | `observerModel` / `observerFallbackModels` | — / `[]` | Primary + fallback models for observer (extracts facts) |
@@ -289,7 +292,6 @@ Everything else has sensible defaults.
 | *(per model)* `contextWindow` | *(inherited from Pi)* | Override context window for this model. If unset, inherits from Pi's model registry. When set, the OM pipeline checks if the estimated input fits before calling the model — if not, the next fallback is tried. |
 | `observeAfterTokens` | `15000` | Min accumulated tokens before observer runs |
 | `reflectAfterTokens` | `25000` | Min accumulated tokens before reflector + dropper run |
-| `compactAfterTokens` | `81000` | Auto-compaction threshold (when `compaction: "auto"`) |
 | `observerChunkMaxTokens` | `40000` | Max observer input per run (newest-first) |
 | `observerPreambleMaxTokens` | `0` (auto) | Preamble cap for observer in `compaction: "manual"` mode (auto = 30% of chunk) |
 | `observationsPoolMaxTokens` | `20000` | Max active observation pool before dropper prunes |
@@ -314,7 +316,6 @@ Paste the appropriate block into your config to match your main session model's 
 {
   "observeAfterTokens": 5000,
   "reflectAfterTokens": 10000,
-  "compactAfterTokens": 30000,
   "observerChunkMaxTokens": 15000,
   "observerPreambleMaxTokens": 0,
   "observationsPoolMaxTokens": 8000,
@@ -332,7 +333,6 @@ These are the built-in defaults. If you reset your config, these are what you ge
 {
   "observeAfterTokens": 15000,
   "reflectAfterTokens": 25000,
-  "compactAfterTokens": 81000,
   "observerChunkMaxTokens": 40000,
   "observerPreambleMaxTokens": 0,
   "observationsPoolMaxTokens": 20000,
@@ -348,7 +348,6 @@ These are the built-in defaults. If you reset your config, these are what you ge
 {
   "observeAfterTokens": 20000,
   "reflectAfterTokens": 40000,
-  "compactAfterTokens": 180000,
   "observerChunkMaxTokens": 80000,
   "observerPreambleMaxTokens": 0,
   "observationsPoolMaxTokens": 40000,
@@ -358,7 +357,7 @@ These are the built-in defaults. If you reset your config, these are what you ge
 }
 ```
 
-**What to tune first:** `compactAfterTokens` should be significantly below your model's total context window — aim for ~60-70%. If the agent loses context before compaction fires, lower it. If compaction fires too often and breaks flow, raise it. The other thresholds scale proportionally.
+**Compaction timing is configured in Pi**, not Blackhole. Tune the thresholds above only for observational-memory worker cadence and input budgets.
 
 ### Tip: comments in config
 

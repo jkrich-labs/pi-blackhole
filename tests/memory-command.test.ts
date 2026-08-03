@@ -55,7 +55,6 @@ function createMockEnvironment() {
     config: {
       observeAfterTokens: 15_000,
       reflectAfterTokens: 25_000,
-      compactAfterTokens: 81_000,
       observationsPoolMaxTokens: 20_000,
       observerChunkMaxTokens: 40_000,
       observerPreambleMaxTokens: 0,
@@ -63,7 +62,6 @@ function createMockEnvironment() {
       noAutoCompact: false,
     },
     consolidationInFlight: false,
-    compactInFlight: false,
     compactHookInFlight: false,
     lastObserverError: undefined,
     lastReflectorError: undefined,
@@ -216,15 +214,12 @@ describe("/blackhole-memory command", () => {
 
     const msg = (ui.notify as any).mock.calls[0][0] as string;
     expect(msg).toContain("Passive:");
-    expect(msg).toContain(
-      "automatic memory workers and auto-compaction disabled",
-    );
+    expect(msg).toContain("automatic memory workers disabled");
   });
 
   it("shows in-flight indicators when consolidation is running", async () => {
     const { pi, runtime, handlerMap } = createMockEnvironment();
     runtime.consolidationInFlight = true;
-    runtime.compactInFlight = true;
     registerMemoryCommand(pi as any, runtime as any);
 
     const ui = { notify: vi.fn() };
@@ -241,7 +236,7 @@ describe("/blackhole-memory command", () => {
     const msg = (ui.notify as any).mock.calls[0][0] as string;
     expect(msg).toContain("In flight");
     expect(msg).toContain("Consolidation: running");
-    expect(msg).toContain("Auto-compaction: running");
+    expect(msg).not.toContain("Auto-compaction: running");
   });
 
   it("shows last errors when present", async () => {

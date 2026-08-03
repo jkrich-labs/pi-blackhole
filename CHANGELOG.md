@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### Changed
+
+- **Native compaction is now cooperative.** Pi owns compaction timing and cut preparation. For native compaction, Blackhole summarizes exactly `messagesToSummarize + turnPrefixMessages`, carries `previousSummary`, and returns Pi's `firstKeptEntryId` unchanged. Explicit `/blackhole` retains its custom `buildOwnCut` behavior.
+- **Retired Blackhole-owned automatic compaction.** The extension no longer registers `agent_end`/`turn_end` compaction triggers or calls `ctx.compact()`, and no longer injects `blackhole-resume` messages. `midRunCompaction` and `compactAfterTokens` are deprecated, ignored, and hidden from configuration/status UI; configure `compaction.reserveTokens` in Pi's global or project settings.
+
 ## [0.4.3] - 2026-08-01
 
 ### Added

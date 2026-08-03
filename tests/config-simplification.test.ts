@@ -82,12 +82,13 @@ describe("New config keys — defaults", () => {
     expect(config.tailBehavior).toBe("minimal");
   });
 
-  it("T1b: existing old DEFAULTS are preserved", async () => {
+  it("T1b: retired auto-trigger settings are absent from runtime defaults", async () => {
     const { loadUnifiedConfig } = await import("../src/core/unified-config.js");
     const config = loadUnifiedConfig(testDir);
 
     expect(config.memory).toBe(true);
-    expect(config.compactAfterTokens).toBe(81_000);
+    expect(config.compactAfterTokens).toBeUndefined();
+    expect(config.midRunCompaction).toBeUndefined();
     // Old keys are optional and absent from DEFAULTS
     expect(config.overrideDefaultCompaction).toBeUndefined();
   });
@@ -136,6 +137,14 @@ describe("New key parsing", () => {
     writeConfig({ compactionEngine: "hybrid" });
     const config = loadUnifiedConfig(testDir);
     expect(config.compactionEngine).toBe("blackhole");
+  });
+
+  it("ignores retired extension-owned compaction trigger settings", async () => {
+    const { loadUnifiedConfig } = await import("../src/core/unified-config.js");
+    writeConfig({ midRunCompaction: "resume", compactAfterTokens: 12_345 });
+    const config = loadUnifiedConfig(testDir);
+    expect(config.midRunCompaction).toBeUndefined();
+    expect(config.compactAfterTokens).toBeUndefined();
   });
 });
 
@@ -218,7 +227,7 @@ describe("Old → new key migration", () => {
 
     // Existing unrelated keys should be untouched
     expect(config.memory).toBe(true);
-    expect(config.compactAfterTokens).toBe(81_000);
+    expect(config.compactAfterTokens).toBeUndefined();
   });
 
   it("T8: migration runs once — old keys deleted from parsed result", async () => {
